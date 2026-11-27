@@ -1,6 +1,22 @@
 from pathlib import Path
+import argparse
 
-directory = Path(".")
+parser = argparse.ArgumentParser(
+    prog="pytree",
+    description="A directory tree visualizer"
+)
+parser.add_argument("path", default=".", nargs="?", help="The path of the directory")
+parser.add_argument("-a","--advice", help="Show recommended files for deletion", action="store_true")
+parser.add_argument("-s","--size", help="Show the sizes of the files", action="store_true")
+parser.add_argument("--dirs-only", help="Only show directories", action="store_true")
+parser.add_argument("--files-only", help="Only show files", action="store_true")
+
+args = parser.parse_args()
+
+if args.dirs_only and args.files_only:
+    parser.error("--dirs-only and --files-only cannot be used together")
+
+directory = Path(args.path)
 RED = "\033[31m"
 YELLOW = "\033[93m"
 BLUE = "\033[34m"
@@ -15,10 +31,22 @@ def format_size(size):
         size /= 1024
     return f"{size:.2f} PB"
 
-items = sorted(
-    directory.iterdir(),
-    key=lambda item: (item.is_file(), item.name.lower())
-)
+if args.dirs_only:
+    items = [item for item in directory.iterdir() if item.is_dir()]
+elif args.files_only:
+    items = [item for item in directory.iterdir() if item.is_file()]
+else:
+    items = sorted(
+        directory.iterdir(),
+        key=lambda item: (item.is_file(), item.name.lower())
+    )
+
+def get_folder_size(dir):
+    size = 0
+    for item in dir.rglob("*"):
+        if item.is_file():
+            size += item.stat().st_size
+    return size
 
 print(directory.resolve().name)
 
@@ -29,6 +57,13 @@ for index, item in enumerate(items):
     color = None
     size_color=None
     size = item.stat().st_size
+    if item.is_file():
+        color = BLUE
+    elif item.is_dir():
+        color = GREEN
+        size = get_folder_size(item)
+    else:
+        color = RESET
     if size >= 1073741824:
         size_color = RED
     elif size >= 536870912:
@@ -36,26 +71,28 @@ for index, item in enumerate(items):
     elif size <= 536870912:
         size_color = GREEN
     if not is_last:
+        print("├──",color,item,size_color,f"[{format_size(size)}]",RESET) if args.size else print("└──",color,item,RESET)
+        files.append((item,size))
+    else:
+        print("└──",color,item,size_color,f"[{format_size(size)}]",RESET) if args.size else print("└──",color,item,RESET)
+        files.append((item,size))
+
+if args.advice:
+    print("\n"+"I suggest you to delete or look through these files/folders:")
+    counter=1
+    for item,size in files:
+        size_color = None
         if item.is_file():
             color = BLUE
         elif item.is_dir():
             color = GREEN
         else:
             color = RESET
-        print("├──",color,item,size_color,size_color,f"[{format_size(size)}]",RESET)
-        files.append((item,size))
-    else:
-        print("├──",color,item,size_color,size_color,f"[{format_size(size)}]",RESET)
-        files.append((item,size))
-
-print("\n","I suggest you to delete these files:")
-counter=1
-for item,size in files:
-    size_color = None
-    if size >= 1073741824:
-        size_color = RED
-        print(counter, item, size_color, f"[{format_size(size)}]", RESET)
-    elif size >= 536870912:
-        size_color = YELLOW
-        print(counter, item, size_color, f"[{format_size(size)}]", RESET)
-    counter+=1
+        if size >= 1073741824:
+            size_color = RED
+            print(str(counter)+".",color, item, size_color, f"[{format_size(size)}]", RESET)
+            counter += 1
+        elif size >= 536870912:
+            size_color = YELLOW
+            print(str(counter)+".",color, item, size_color, f"[{format_size(size)}]", RESET)
+            counter += 1
