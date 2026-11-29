@@ -1,5 +1,5 @@
 from pathlib import Path
-import argparse
+import argparse, datetime
 
 parser = argparse.ArgumentParser(
     prog="pytree",
@@ -10,6 +10,8 @@ parser.add_argument("-a","--advice", help="Show recommended files for deletion",
 parser.add_argument("-s","--size", help="Show the sizes of the files", action="store_true")
 parser.add_argument("--dirs-only", help="Only show directories", action="store_true")
 parser.add_argument("--files-only", help="Only show files", action="store_true")
+parser.add_argument("-e","--empty", help="Show empty directories", action="store_true")
+parser.add_argument("-m","--modified", help="Show the last modified date", action="store_true")
 
 args = parser.parse_args()
 
@@ -57,6 +59,9 @@ for index, item in enumerate(items):
     color = None
     size_color=None
     size = item.stat().st_size
+    mTime = datetime.datetime.fromtimestamp(item.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+    if not args.modified:
+        mTime=""
     if item.is_file():
         color = BLUE
     elif item.is_dir():
@@ -71,14 +76,14 @@ for index, item in enumerate(items):
     elif size <= 536870912:
         size_color = GREEN
     if not is_last:
-        print("├──",color,item,size_color,f"[{format_size(size)}]",RESET) if args.size else print("└──",color,item,RESET)
+        print("├──",color,item,size_color,f"[{format_size(size)}]",RESET,mTime) if args.size else print("├──",color,item,RESET,mTime)
         files.append((item,size))
     else:
-        print("└──",color,item,size_color,f"[{format_size(size)}]",RESET) if args.size else print("└──",color,item,RESET)
+        print("└──",color,item,size_color,f"[{format_size(size)}]",RESET,mTime) if args.size else print("└──",color,item,RESET,mTime)
         files.append((item,size))
 
 if args.advice:
-    print("\n"+"I suggest you to delete or look through these files/folders:")
+    print("\nI suggest you to delete or look through these files/folders:")
     counter=1
     for item,size in files:
         size_color = None
@@ -96,3 +101,10 @@ if args.advice:
             size_color = YELLOW
             print(str(counter)+".",color, item, size_color, f"[{format_size(size)}]", RESET)
             counter += 1
+
+if args.empty:
+    print("\nEmpty directories:")
+    counter=1
+    for item,size in files:
+        if item.is_dir() and size==0:
+            print(str(counter)+".",GREEN, item, RESET)
