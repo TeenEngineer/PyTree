@@ -2,7 +2,7 @@
 This python script is a special script that builds one layer tree of files/folders in a windows terminal(powershell or CMD) using the provided .bat file to use the arguments.
 
 # Command and arguments
-The command is "pytree ..." (execute it inside the folder. And it uses the pytree.bat file to use the "pytree" command. Otherwise, execute 'python "pytree.py" [args]')
+The command is "pytree ..." **(execute it inside the folder. And it uses the pytree.bat file to use the "pytree" command. Otherwise, execute 'python "pytree.py" [args]')**
 ```
 usage: pytree [-h] [-a] [-s] [--dirs-only] [--files-only] [-e] [-m] [path]
 
