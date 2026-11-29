@@ -1,2 +1,2 @@
 @echo off
-python "script.py" %*
+python "pytree.py" %*
