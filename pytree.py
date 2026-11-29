@@ -85,6 +85,7 @@ for index, item in enumerate(items):
 if args.advice:
     print("\nI suggest you to delete or look through these files/folders:")
     counter=1
+    found_file = False
     for item,size in files:
         size_color = None
         if item.is_file():
@@ -97,14 +98,24 @@ if args.advice:
             size_color = RED
             print(str(counter)+".",color, item, size_color, f"[{format_size(size)}]", RESET)
             counter += 1
+            found_file = True
         elif size >= 536870912:
             size_color = YELLOW
             print(str(counter)+".",color, item, size_color, f"[{format_size(size)}]", RESET)
             counter += 1
+            found_file = True
+
+    if not found_file:
+        print(GREEN,"No files/folders found that need to be deleted.",RESET)
 
 if args.empty:
     print("\nEmpty directories:")
     counter=1
+    found_empty = False
     for item,size in files:
         if item.is_dir() and size==0:
             print(str(counter)+".",GREEN, item, RESET)
+            found_empty = True
+
+    if not found_empty:
+        print(GREEN,"No empty directories found.",RESET)
