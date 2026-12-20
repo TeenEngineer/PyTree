@@ -1,5 +1,50 @@
 from pathlib import Path
 import argparse, datetime
+import os
+import stat
+
+def safe_stat(path):
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
+def safe_is_file(path):
+    info = safe_stat(path)
+    return info is not None and stat.S_ISREG(info.st_mode)
+
+
+def safe_is_dir(path):
+    info = safe_stat(path)
+    return info is not None and stat.S_ISDIR(info.st_mode)
+
+
+def get_folder_size(directory):
+    size = 0
+
+    for root, dirs, filenames in os.walk(
+        directory,
+        onerror=lambda error: None,
+        followlinks=False
+    ):
+        dirs[:] = [
+            d for d in dirs
+            if not os.path.islink(os.path.join(root, d))
+        ]
+
+        for filename in filenames:
+            filepath = os.path.join(root, filename)
+
+            try:
+                size += os.stat(
+                    filepath,
+                    follow_symlinks=False
+                ).st_size
+            except OSError:
+                continue
+
+    return size
 
 parser = argparse.ArgumentParser(
     prog="pytree",
@@ -33,22 +78,25 @@ def format_size(size):
         size /= 1024
     return f"{size:.2f} PB"
 
+try:
+    all_items = list(directory.iterdir())
+except OSError as error:
+    parser.error(f"Cannot access directory: {error}")
+
 if args.dirs_only:
-    items = [item for item in directory.iterdir() if item.is_dir()]
+    items = [item for item in all_items if safe_is_dir(item)]
+
 elif args.files_only:
-    items = [item for item in directory.iterdir() if item.is_file()]
+    items = [item for item in all_items if safe_is_file(item)]
+
 else:
     items = sorted(
-        directory.iterdir(),
-        key=lambda item: (item.is_file(), item.name.lower())
+        all_items,
+        key=lambda item: (
+            safe_is_file(item),
+            item.name.lower()
+        )
     )
-
-def get_folder_size(dir):
-    size = 0
-    for item in dir.rglob("*"):
-        if item.is_file():
-            size += item.stat().st_size
-    return size
 
 print(directory.resolve().name)
 
@@ -56,24 +104,46 @@ files = []
 
 for index, item in enumerate(items):
     is_last = index == len(items) - 1
+
+    info = safe_stat(item)
+
+    if info is None:
+        print(
+            "└──" if is_last else "├──",
+            YELLOW,
+            item,
+            "[Access denied / unavailable]",
+            RESET
+        )
+        continue
+
     color = None
-    size_color=None
-    size = item.stat().st_size
-    mTime = datetime.datetime.fromtimestamp(item.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+    size_color = None
+
+    mTime = datetime.datetime.fromtimestamp(
+        info.st_mtime
+    ).strftime("%Y-%m-%d %H:%M:%S")
+
     if not args.modified:
-        mTime=""
-    if item.is_file():
+        mTime = ""
+
+    if safe_is_file(item):
         color = BLUE
-    elif item.is_dir():
+        size = info.st_size
+
+    elif safe_is_dir(item):
         color = GREEN
         size = get_folder_size(item)
+
     else:
         color = RESET
+        size = 0
+
     if size >= 1073741824:
         size_color = RED
     elif size >= 536870912:
         size_color = YELLOW
-    elif size <= 536870912:
+    else:
         size_color = GREEN
     if not is_last:
         print("├──",color,item,size_color,f"[{format_size(size)}]",RESET,mTime) if args.size else print("├──",color,item,RESET,mTime)
@@ -88,9 +158,9 @@ if args.advice:
     found_file = False
     for item,size in files:
         size_color = None
-        if item.is_file():
+        if safe_is_file(item):
             color = BLUE
-        elif item.is_dir():
+        elif safe_is_dir(item):
             color = GREEN
         else:
             color = RESET
@@ -113,7 +183,7 @@ if args.empty:
     counter=1
     found_empty = False
     for item,size in files:
-        if item.is_dir() and size==0:
+        if safe_is_dir(item) and size == 0:
             print(str(counter)+".",GREEN, item, RESET)
             found_empty = True
 
