@@ -1,14 +1,11 @@
 from pathlib import Path
-import argparse
-import datetime
+import argparse, datetime
 import os
 import stat
-import sys
 
 def safe_stat(path):
-    """Get file information without crashing on permission errors."""
     try:
-        return path.lstat()
+        return path.stat()
     except OSError:
         return None
 
@@ -23,19 +20,6 @@ def safe_is_dir(path):
     return info is not None and stat.S_ISDIR(info.st_mode)
 
 
-def safe_is_link(path):
-    info = safe_stat(path)
-    return info is not None and stat.S_ISLNK(info.st_mode)
-
-
-def is_empty_dir(directory):
-    """Check whether a directory has no direct entries."""
-    try:
-        with os.scandir(directory) as entries:
-            return next(entries, None) is None
-    except OSError:
-        return False
-
 def get_folder_size(directory):
     size = 0
 
@@ -44,7 +28,6 @@ def get_folder_size(directory):
         onerror=lambda error: None,
         followlinks=False
     ):
-        # Do not enter symbolic-link directories.
         dirs[:] = [
             d for d in dirs
             if not os.path.islink(os.path.join(root, d))
@@ -54,9 +37,10 @@ def get_folder_size(directory):
             filepath = os.path.join(root, filename)
 
             try:
-                info = os.lstat(filepath)
-                if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
-                    size += info.st_size
+                size += os.stat(
+                    filepath,
+                    follow_symlinks=False
+                ).st_size
             except OSError:
                 continue
 
@@ -66,91 +50,33 @@ parser = argparse.ArgumentParser(
     prog="pytree",
     description="A directory tree visualizer"
 )
-
-parser.add_argument(
-    "path",
-    nargs="?",
-    default=".",
-    help="The directory to inspect (default: current directory)"
-)
-
-parser.add_argument(
-    "-a", "--advice",
-    action="store_true",
-    help="Show large files and folders worth reviewing"
-)
-
-parser.add_argument(
-    "-s", "--size",
-    action="store_true",
-    help="Show file and folder sizes"
-)
-
-parser.add_argument(
-    "--dirs-only",
-    action="store_true",
-    help="Show directories only"
-)
-
-parser.add_argument(
-    "--files-only",
-    action="store_true",
-    help="Show files only"
-)
-
-parser.add_argument(
-    "-e", "--empty",
-    action="store_true",
-    help="Show empty directories"
-)
-
-parser.add_argument(
-    "-m", "--modified",
-    action="store_true",
-    help="Show last modified dates"
-)
+parser.add_argument("path", default=".", nargs="?", help="The path of the directory")
+parser.add_argument("-a","--advice", help="Show recommended files for deletion", action="store_true")
+parser.add_argument("-s","--size", help="Show the sizes of the files", action="store_true")
+parser.add_argument("--dirs-only", help="Only show directories", action="store_true")
+parser.add_argument("--files-only", help="Only show files", action="store_true")
+parser.add_argument("-e","--empty", help="Show empty directories", action="store_true")
+parser.add_argument("-m","--modified", help="Show the last modified date", action="store_true")
 
 args = parser.parse_args()
-
 
 if args.dirs_only and args.files_only:
     parser.error("--dirs-only and --files-only cannot be used together")
 
-use_colors = sys.stdout.isatty()
-
-if use_colors:
-    RED = "\033[31m"
-    YELLOW = "\033[93m"
-    BLUE = "\033[34m"
-    GREEN = "\033[32m"
-    CYAN = "\033[36m"
-    RESET = "\033[0m"
-else:
-    RED = YELLOW = BLUE = GREEN = CYAN = RESET = ""
+directory = Path(args.path)
+RED = "\033[31m"
+YELLOW = "\033[93m"
+BLUE = "\033[34m"
+GREEN = "\033[32m"
+RESET = "\033[0m"
 
 def format_size(size):
     units = ["B", "KB", "MB", "GB", "TB"]
-
     for unit in units:
         if size < 1024:
             return f"{size:.2f} {unit}"
-
         size /= 1024
-
     return f"{size:.2f} PB"
-
-directory = Path(args.path).expanduser()
-
-try:
-    if not directory.exists():
-        parser.error(f"Path does not exist: {directory}")
-
-    if not directory.is_dir():
-        parser.error(f"Path is not a directory: {directory}")
-
-except OSError as error:
-    parser.error(f"Cannot access path: {error}")
-
 
 try:
     all_items = list(directory.iterdir())
@@ -164,165 +90,102 @@ elif args.files_only:
     items = [item for item in all_items if safe_is_file(item)]
 
 else:
-    items = all_items
-
-
-# Directories first, then files, alphabetically.
-items.sort(
-    key=lambda item: (
-        not safe_is_dir(item),
-        item.name.lower()
+    items = sorted(
+        all_items,
+        key=lambda item: (
+            safe_is_file(item),
+            item.name.lower()
+        )
     )
-)
 
-root_name = directory.resolve().name or str(directory.resolve())
-print(f"{CYAN}{root_name}{RESET}")
+print(directory.resolve().name)
 
-# Calculate folder sizes only when needed.
-calculate_sizes = args.size or args.advice
-
-# Store information for the advice section.
-records = []
+files = []
 
 for index, item in enumerate(items):
-
     is_last = index == len(items) - 1
-    connector = "└──" if is_last else "├──"
 
     info = safe_stat(item)
 
     if info is None:
         print(
-            connector,
+            "└──" if is_last else "├──",
             YELLOW,
-            item.name,
-            "[Unavailable / access denied]",
+            item,
+            "[Access denied / unavailable]",
             RESET
         )
         continue
 
-    # Determine item type.
-    if safe_is_link(item):
-        color = YELLOW
-        item_type = "link"
-        size = info.st_size
+    color = None
+    size_color = None
 
-    elif safe_is_file(item):
+    mTime = datetime.datetime.fromtimestamp(
+        info.st_mtime
+    ).strftime("%Y-%m-%d %H:%M:%S")
+
+    if not args.modified:
+        mTime = ""
+
+    if safe_is_file(item):
         color = BLUE
-        item_type = "file"
         size = info.st_size
 
     elif safe_is_dir(item):
         color = GREEN
-        item_type = "directory"
-
-        size = (
-            get_folder_size(item)
-            if calculate_sizes
-            else None
-        )
+        size = get_folder_size(item)
 
     else:
         color = RESET
-        item_type = "other"
-        size = info.st_size
+        size = 0
 
-    # Modified date.
-    modified_date = ""
-
-    if args.modified:
-        modified_date = datetime.datetime.fromtimestamp(
-            info.st_mtime
-        ).strftime("%Y-%m-%d %H:%M:%S")
-
-    # Size display.
-    size_text = ""
-
-    if args.size:
-        size_text = f"[{format_size(size)}]"
-
-    print(
-        connector,
-        color,
-        item.name,
-        RESET,
-        size_text,
-        modified_date
-    )
-
-    records.append((item, item_type, size))
+    if size >= 1073741824:
+        size_color = RED
+    elif size >= 536870912:
+        size_color = YELLOW
+    else:
+        size_color = GREEN
+    if not is_last:
+        print("├──",color,item,size_color,f"[{format_size(size)}]",RESET,mTime) if args.size else print("├──",color,item,RESET,mTime)
+        files.append((item,size))
+    else:
+        print("└──",color,item,size_color,f"[{format_size(size)}]",RESET,mTime) if args.size else print("└──",color,item,RESET,mTime)
+        files.append((item,size))
 
 if args.advice:
-
-    print("\nFiles and folders worth reviewing:")
-
-    counter = 1
+    print("\nI suggest you to delete or look through these files/folders:")
+    counter=1
     found_file = False
-
-    for item, item_type, size in records:
-
-        if size is None:
-            continue
-
+    for item,size in files:
+        size_color = None
+        if safe_is_file(item):
+            color = BLUE
+        elif safe_is_dir(item):
+            color = GREEN
+        else:
+            color = RESET
         if size >= 1073741824:
             size_color = RED
-
+            print(str(counter)+".",color, item, size_color, f"[{format_size(size)}]", RESET)
+            counter += 1
+            found_file = True
         elif size >= 536870912:
             size_color = YELLOW
-
-        else:
-            continue
-
-        if item_type == "directory":
-            color = GREEN
-        elif item_type == "file":
-            color = BLUE
-        else:
-            color = YELLOW
-
-        print(
-            f"{counter}.",
-            color,
-            item.name,
-            size_color,
-            f"[{format_size(size)}]",
-            RESET
-        )
-
-        counter += 1
-        found_file = True
+            print(str(counter)+".",color, item, size_color, f"[{format_size(size)}]", RESET)
+            counter += 1
+            found_file = True
 
     if not found_file:
-        print(
-            GREEN,
-            "No files or folders above 512 MB found.",
-            RESET
-        )
+        print(GREEN,"No files/folders found that need to be deleted.",RESET)
 
 if args.empty:
-
     print("\nEmpty directories:")
-
-    counter = 1
+    counter=1
     found_empty = False
-
-    for item, item_type, size in records:
-
-        if item_type == "directory" and is_empty_dir(item):
-
-            print(
-                f"{counter}.",
-                GREEN,
-                item.name,
-                RESET
-            )
-
-            counter += 1
+    for item,size in files:
+        if safe_is_dir(item) and size == 0:
+            print(str(counter)+".",GREEN, item, RESET)
             found_empty = True
 
     if not found_empty:
-        print(
-            GREEN,
-            "No empty directories found.",
-            RESET
-        )
+        print(GREEN,"No empty directories found.",RESET)
