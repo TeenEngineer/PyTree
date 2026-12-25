@@ -19,6 +19,12 @@ def safe_is_dir(path):
     info = safe_stat(path)
     return info is not None and stat.S_ISDIR(info.st_mode)
 
+def is_empty_dir(dir):
+    try:
+        with os.scandir(dir) as entries:
+            return next(entries, None) is None
+    except OSError:
+        return False
 
 def get_folder_size(directory):
     size = 0
@@ -64,11 +70,14 @@ if args.dirs_only and args.files_only:
     parser.error("--dirs-only and --files-only cannot be used together")
 
 directory = Path(args.path)
-RED = "\033[31m"
-YELLOW = "\033[93m"
-BLUE = "\033[34m"
-GREEN = "\033[32m"
-RESET = "\033[0m"
+if os.isatty(1):
+    RED = "\033[31m"
+    YELLOW = "\033[93m"
+    BLUE = "\033[34m"
+    GREEN = "\033[32m"
+    RESET = "\033[0m"
+else:
+    RED = YELLOW = BLUE = GREEN = RESET = ""
 
 def format_size(size):
     units = ["B", "KB", "MB", "GB", "TB"]
@@ -77,6 +86,12 @@ def format_size(size):
             return f"{size:.2f} {unit}"
         size /= 1024
     return f"{size:.2f} PB"
+
+if not directory.exists():
+    parser.error(f"Path does not exist: {directory}")
+
+if not directory.is_dir():
+    parser.error(f"Path is not a directory: {directory}")
 
 try:
     all_items = list(directory.iterdir())
@@ -90,13 +105,12 @@ elif args.files_only:
     items = [item for item in all_items if safe_is_file(item)]
 
 else:
-    items = sorted(
-        all_items,
-        key=lambda item: (
-            safe_is_file(item),
-            item.name.lower()
-        )
-    )
+    items = all_items
+
+items.sort(key=lambda item: (
+    not safe_is_dir(item),
+    item.name.lower()
+))
 
 print(directory.resolve().name)
 
@@ -133,7 +147,7 @@ for index, item in enumerate(items):
 
     elif safe_is_dir(item):
         color = GREEN
-        size = get_folder_size(item)
+        size = get_folder_size(item) if args.size or args.advice else 0
 
     else:
         color = RESET
@@ -183,7 +197,7 @@ if args.empty:
     counter=1
     found_empty = False
     for item,size in files:
-        if safe_is_dir(item) and size == 0:
+        if safe_is_dir(item) and is_empty_dir(item):
             print(str(counter)+".",GREEN, item, RESET)
             found_empty = True
 
